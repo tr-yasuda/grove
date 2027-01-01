@@ -11,6 +11,10 @@ import { editor } from "monaco-editor/editor/editor.api.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stubMonacoEnvironment } from "../../../test/monacoEnvironment.ts";
 import { FileEditor } from "./FileEditor.tsx";
+import type {
+  GeneratedXPathRequest,
+  GeneratedXPathResult,
+} from "./generatedXPath.ts";
 import { evaluateXml } from "./xpath.ts";
 import type { XPathQuery, XPathResult } from "./xpathQuery.ts";
 
@@ -18,13 +22,17 @@ const { xpathWorkers, XPathWorker, workerFaults } = vi.hoisted(() => {
   const xpathWorkers: XPathWorker[] = [];
   const workerFaults = { constructor: false, send: false };
   class XPathWorker {
-    onmessage?: (event: MessageEvent<XPathResult>) => void;
+    onmessage?: (
+      event: MessageEvent<XPathResult | GeneratedXPathResult>,
+    ) => void;
     onerror?: () => void;
     onmessageerror?: () => void;
-    postMessage = vi.fn<(request: XPathQuery) => void>(() => {
-      if (workerFaults.send)
-        throw new DOMException("送信失敗", "DataCloneError");
-    });
+    postMessage = vi.fn<(request: XPathQuery | GeneratedXPathRequest) => void>(
+      () => {
+        if (workerFaults.send)
+          throw new DOMException("送信失敗", "DataCloneError");
+      },
+    );
     terminate = vi.fn();
 
     constructor() {
@@ -33,7 +41,7 @@ const { xpathWorkers, XPathWorker, workerFaults } = vi.hoisted(() => {
       xpathWorkers.push(this);
     }
 
-    reply(result: XPathResult) {
+    reply(result: XPathResult | GeneratedXPathResult) {
       this.onmessage?.(new MessageEvent("message", { data: result }));
     }
   }
@@ -45,6 +53,12 @@ const saved = '<catalog><item id="a">保存済み</item></catalog>';
 const xmlFileName = "catalog.xml";
 
 beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
   xpathWorkers.length = 0;
   workerFaults.constructor = false;
   workerFaults.send = false;
@@ -57,6 +71,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -96,7 +112,8 @@ function bindingsField(panel: ReturnType<typeof within>) {
 function pendingWorker() {
   const worker = xpathWorkers.at(-1);
   const query = worker?.postMessage.mock.lastCall?.[0];
-  if (!worker || !query) throw Error("XPath の評価依頼がありません。");
+  if (!worker || !query || !("expression" in query))
+    throw Error("XPath の評価依頼がありません。");
   return { worker, query };
 }
 
@@ -409,4 +426,109 @@ it("モデルを読めない間は評価を開始せず、本文が戻れば同�
   const result = await evaluateXml(query);
   act(() => worker.reply(result));
   expect(panel.getByText("保存済み")).toBeTruthy();
+});
+
+it("XPath の評価式を残してカーソルから別の式を生成し、古い版の結果はコピーさせない", async () => {
+  const { pane, expression } = await openXml();
+  fireEvent.change(expression, { target: { value: "count(//item)" } });
+  const draft = "<r><v/><v/></r>";
+  act(() => {
+    pane.getModel()?.setValue(draft);
+    pane.setPosition({ lineNumber: 1, column: 9 });
+  });
+  const action = screen.getByRole("button", { name: "XPath を生成" });
+  fireEvent.click(action);
+  const dialog = within(screen.getByRole("dialog", { name: "XPath を生成" }));
+  const worker = xpathWorkers.at(-1)!;
+  expect(worker.postMessage).toHaveBeenCalledWith({ text: draft, cursor: 8 });
+  act(() => worker.reply({ expression: "/r/v[2]" }));
+  expect(
+    dialog.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "生成した XPath",
+    }).value,
+  ).toBe("/r/v[2]");
+  expect(expression.value).toBe("count(//item)");
+  act(() => pane.getModel()?.setValue("<r/>"));
+  expect(dialog.queryByRole("button", { name: "式をコピー" })).toBeNull();
+  expect(dialog.getByRole("alert").textContent).toContain("変わりました");
+});
+
+function startGeneration() {
+  fireEvent.click(screen.getByRole("button", { name: "XPath を生成" }));
+  return within(screen.getByRole("dialog", { name: "XPath を生成" }));
+}
+
+it("生成中にカーソルを動かすと解析を中断し、元の位置に戻っても応答を採用しない", async () => {
+  const { pane } = await openXml();
+  const dialog = startGeneration();
+  const worker = xpathWorkers[0];
+  act(() => {
+    pane.setPosition({ lineNumber: 1, column: 12 });
+    pane.setPosition({ lineNumber: 1, column: 1 });
+    worker.reply({ expression: "/catalog" });
+  });
+  expect(worker.terminate).toHaveBeenCalledTimes(1);
+  expect(dialog.getByRole("alert").textContent).toContain("変わりました");
+  expect(dialog.queryByRole("textbox")).toBeNull();
+});
+
+it("生成中に閉じると次の式に前回の結果を表示せず、フォーカスを本文に戻す", async () => {
+  const { pane } = await openXml();
+  const first = startGeneration();
+  const focus = vi.spyOn(pane, "focus");
+  fireEvent.click(first.getByRole("button", { name: "エディターに戻る" }));
+  expect(focus).toHaveBeenCalled();
+  expect(xpathWorkers[0].terminate).toHaveBeenCalledTimes(1);
+  const second = startGeneration();
+  act(() => {
+    xpathWorkers[0].reply({ expression: "/old" });
+    xpathWorkers[1].reply({ error: "unverified" });
+  });
+  expect(second.getByRole("alert").textContent).toContain("確認できません");
+  expect(second.queryByRole("textbox")).toBeNull();
+});
+
+it.each(["constructor", "send", "error", "timeout", "late"] as const)(
+  "生成の失敗後に式を提示しない %s",
+  async (stage) => {
+    await openXml();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    if (stage === "constructor" || stage === "send") workerFaults[stage] = true;
+    const dialog = startGeneration();
+    const worker = xpathWorkers[0];
+    act(() => {
+      if (stage === "error") worker.onerror?.();
+      if (stage === "timeout") vi.advanceTimersByTime(2000);
+      if (stage === "late") vi.spyOn(performance, "now").mockReturnValue(2000);
+      worker?.reply({ expression: "/ignored" });
+    });
+    expect(dialog.getByRole("alert").textContent).toContain(
+      stage === "timeout" || stage === "late"
+        ? "時間内"
+        : "生成できませんでした",
+    );
+    expect(dialog.queryByRole("textbox")).toBeNull();
+    expect(
+      xpathWorkers.map((instance) => instance.terminate.mock.calls.length),
+    ).toEqual(stage === "constructor" ? [] : [1]);
+  },
+);
+it("選択中の文字列と大きすぎる XML を生成ワーカーに渡さない", async () => {
+  const { pane } = await openXml();
+  act(() =>
+    pane.setSelection({
+      startLineNumber: 1,
+      endLineNumber: 1,
+      startColumn: 1,
+      endColumn: 6,
+    }),
+  );
+  const dialog = startGeneration();
+  expect(dialog.getByRole("alert").textContent).toContain("カーソル");
+  fireEvent.click(dialog.getByRole("button", { name: "エディターに戻る" }));
+  act(() => pane.getModel()?.setValue(" ".repeat(524289)));
+  expect(startGeneration().getByRole("alert").textContent).toContain(
+    "大きすぎます",
+  );
+  expect(xpathWorkers).toHaveLength(0);
 });
