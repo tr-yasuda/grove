@@ -278,8 +278,8 @@ importers:
         specifier: 1.17.0
         version: 1.17.0
       tar:
-        specifier: 8.1.9
-        version: 8.1.9
+        specifier: 8.2.2
+        version: 8.2.2
       vscode-json-languageservice:
         specifier: 5.3.11
         version: 5.3.11
@@ -2807,6 +2807,10 @@ packages:
     resolution: {integrity: sha512-Plyss5boVYRxjz6MJKWsEvXdCsIHqIheY/E/ZqbNIbsPhh0IBIvfumnSHzjeZT3tNV3k5+37+YR5sGoFi9ZIBg==}
     engines: {node: '>=22'}
 
+  tar@8.2.2:
+    resolution: {integrity: sha512-SD0n5qq4mQyn/g6I2TpxzUPzMiCquZOH2E6dRmJ/E9PfV6XFz9Al2lKnGjFIBEVG69k8xnkBCmw+RmD1y7M90w==}
+    engines: {node: '>=22'}
+
   tinybench@6.2.5:
     resolution: {integrity: sha512-b/8GRMdnY4cqkfCLyaFpTGIv1qwfi3oT0mWaepwT++6Z/ZrYehNfZZ2JDKVLKGhNoEkS3IIB1ELtCT0XS5DtOA==}
     engines: {node: '>=20.0.0'}
@@ -5232,6 +5236,8 @@ snapshots:
   tapable@2.3.6: {}
 
   tar@8.1.9: {}
+
+  tar@8.2.2: {}
 
   tinybench@6.2.5: {}
 
